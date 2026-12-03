@@ -78,6 +78,16 @@ def unauthorized():
         }
     return render_template('message.html',title='Unauthorized',data=newdata), 403
 
+@app.errorhandler(404)
+def not_found(error):
+    newdata = {
+            'header' : 'Not Found',
+            'message' : 'The page you are looking for does not exist, or the channel/video has been deleted.',
+            'next_url': url_for('main'),
+            'next_text': 'Home'
+        }
+    return render_template('message.html',title='Not Found',data=newdata), 404
+
 @app.before_request
 def make_session_permanent():
     session.permanent = True
@@ -129,6 +139,8 @@ def main():
 @app.route('/channel/<channelid>')
 def channel(channelid):
     newdata = query_db('select * from channel where channelid = ?',(channelid,),True)
+    if not newdata:
+        abort(404)
     return render_template('channel.html',title=newdata['title'],data=newdata)
 
 @app.route('/download/<channelid>')
@@ -166,6 +178,8 @@ def download(channelid):
 @login_required
 def channelvideos(channelid):
     newdata = query_db('select * from channel where channelid = ?',(channelid,),True)
+    if not newdata:
+        abort(404)
     result = query_db('SELECT json_extract(video, "$") as video FROM channel_video WHERE channelid = ? ',[channelid], True)
     videos = list()
     if result:
@@ -250,6 +264,8 @@ def docheck():
 @login_required
 def requestcheckvideo(channelid):
     # listChannelVideo(channelid)
+    if not query_db('select * from channel where channelid = ?',[channelid],True):
+        abort(404)
     result = query_db('SELECT * FROM video_waiting WHERE channelid = ? ',[channelid], True)
     if not result:
         db = get_db()

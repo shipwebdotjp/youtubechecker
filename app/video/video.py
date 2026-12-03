@@ -89,6 +89,8 @@ def videolist():
 @bp_video.route('/detail/<videoid>')
 def videodetail(videoid):
     newdata = query_db('select * from video where videoid = ?',(videoid,),True)
+    if not newdata:
+        abort(404)
     return render_template('video/detail.html', title=newdata['title'], data=newdata)
 
 @bp_video.route('/csv/<videoid>')
