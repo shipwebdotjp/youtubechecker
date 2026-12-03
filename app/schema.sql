@@ -7,6 +7,20 @@ CREATE TABLE IF NOT EXISTS user (
   lang TEXT default 'ja'
 );
 
+CREATE TABLE IF NOT EXISTS user_notification (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  userid TEXT NOT NULL,
+  type TEXT NOT NULL,
+  target TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT,
+  updated_at TEXT,
+  last_sent_at TEXT,
+  last_error TEXT,
+  UNIQUE(userid, type)
+);
+create index if not exists user_notification_userindex on user_notification(userid);
+
 CREATE TABLE IF NOT EXISTS user_channel (
   userid TEXT NOT NULL,
   channelid TEXT NOT NULL,

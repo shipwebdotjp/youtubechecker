@@ -65,6 +65,7 @@
 </div>
 
 <form action="{{ url_for('admin_channel_delete', channelid=data['channelid']) }}" method="POST" onsubmit="return confirm('Delete this channel and all related data? This cannot be undone.');">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="btn btn-danger">Delete permanently</button>
     <a href="{{ url_for('admin_channels') }}" class="btn btn-secondary">Cancel</a>
 </form>

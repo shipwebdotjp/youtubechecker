@@ -23,6 +23,12 @@ MAX_CHANNELS_PER_USER = os.environ.get("MAX_CHANNELS_PER_USER")
 
 IS_SEND_DAILY_STATISTICS = os.environ.get("IS_SEND_DAILY_STATISTICS")
 
+# Notification delivery
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
+NOTIFY_FROM = os.environ.get("NOTIFY_FROM", "Youtube Checker <onboarding@resend.dev>")
+NTFY_BASE_URL = os.environ.get("NTFY_BASE_URL", "https://ntfy.sh").rstrip("/")
+SITE_URL = os.environ.get("SITE_URL", "https://ytc.shipweb.jp").rstrip("/")
+
 #Local settings
 channel_order = [
     {'title': 'Subscriber Day Descending', 'val':'subscriberChange desc'},

@@ -123,14 +123,13 @@ def videocsv(videoid):
     return res
 
 @bp_video.route('/docheck')
+@login_required
 def docheckvideo():
-    user = query_db('select id from user where id = ?', [current_user.id],True)
-    if user['id'].startswith('U'):
-        youtubechecker.send_notify_from_user(user['id'],['video'])
-        flash('Plese see your LINE!', 'alert-success')
-    else:
-        flash('Plese link to LINE first!', 'alert-warning')
-    
+    result = youtubechecker.send_notify_to_user(current_user.id, ['video'], manual=True)
+    if result['sent']:
+        flash('Notification sent to: ' + ', '.join(result['sent']), 'alert-success')
+    for error in result['errors']:
+        flash(error, 'alert-warning')
     return redirect(url_for('bp_video.videolist'))
 
 

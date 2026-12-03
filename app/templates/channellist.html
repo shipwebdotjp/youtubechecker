@@ -60,6 +60,10 @@
 
 {% if session.newregister != 1 %}
   <a href="{{ url_for('download', channelid='channels')}}" class="btn btn-outline-primary btn-lg btn-block"><i class="bi bi-download"></i> Download Channels CSV</a><br>
-  <a href="{{ url_for('docheck')}}" class="btn btn-outline-secondary btn-lg btn-block"><i class="bi bi-bell-fill"></i> Do check at once</a><br>
+  {% if has_notification_destinations %}
+  <a href="{{ url_for('docheck')}}" class="btn btn-outline-secondary btn-lg btn-block"><i class="bi bi-bell-fill"></i> Send notification now</a><br>
+  {% else %}
+  <a href="{{ url_for('account_notify')}}" class="btn btn-outline-secondary btn-lg btn-block"><i class="bi bi-bell-fill"></i> Set up notifications</a><br>
+  {% endif %}
 {% endif %}
 {%- endblock %}

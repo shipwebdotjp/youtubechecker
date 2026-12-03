@@ -1,0 +1,68 @@
+{% extends "layout.html" %}
+{% block content %}
+<form method="POST" action="{{ url_for('account_notify') }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+    <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" name="notify_enabled" id="notify_enabled" {% if notify_enabled %}checked{% endif %}>
+        <label class="form-check-label" for="notify_enabled">
+            Enable notifications
+        </label>
+        <small class="form-text text-muted">When paused, no notifications are sent even if destinations are configured.</small>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Email</div>
+        <div class="card-body">
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" name="email_enabled" id="email_enabled" {% if email_enabled %}checked{% endif %}>
+                <label class="form-check-label" for="email_enabled">Send notifications by email</label>
+            </div>
+            <input type="text" inputmode="email" class="form-control" name="email" value="{{ email }}" placeholder="you@example.com">
+            {% if email_error %}
+            <small class="text-danger">{{ email_error }}</small>
+            {% endif %}
+            <button type="submit" name="action" value="test_email" formaction="{{ url_for('account_notify_test') }}" class="btn btn-outline-secondary mt-2">
+                Send test email
+            </button>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">ntfy</div>
+        <div class="card-body">
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" name="ntfy_enabled" id="ntfy_enabled" {% if ntfy_enabled %}checked{% endif %}>
+                <label class="form-check-label" for="ntfy_enabled">Send notifications by ntfy</label>
+            </div>
+            <input type="text" class="form-control" name="ntfy_topic" value="{{ ntfy_topic }}" readonly>
+            <small class="form-text text-muted">
+                Topic name is generated automatically. Treat it like a password.
+                If you regenerate it, update your ntfy subscription too.
+            </small>
+            {% if ntfy_error %}
+            <br><small class="text-danger">{{ ntfy_error }}</small>
+            {% endif %}
+            <p class="mt-2 mb-1">
+                Subscribe in the ntfy app:
+                <a href="{{ ntfy_url }}" target="_blank" rel="noopener">{{ ntfy_url }}</a>
+            </p>
+            <button type="submit" name="action" value="regenerate" class="btn btn-outline-secondary mt-2">
+                Regenerate topic
+            </button>
+            <button type="submit" name="action" value="test_ntfy" formaction="{{ url_for('account_notify_test') }}" class="btn btn-outline-secondary mt-2">
+                Send test notification
+            </button>
+        </div>
+    </div>
+
+    <p class="text-muted">
+        If both email and ntfy are checked, notifications are sent to both.
+    </p>
+
+    <button type="submit" name="action" value="save" class="btn btn-primary">Save</button>
+    {% if session.newregister == 1 %}
+    <a href="{{ url_for('channellist') }}" class="btn btn-link">Skip for now</a>
+    {% endif %}
+</form>
+{% endblock %}

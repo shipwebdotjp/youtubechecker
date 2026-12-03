@@ -1,7 +1,17 @@
 
+import re
 import unicodedata
 # from werkzeug.urls import url_quote
 from urllib.parse import quote
+
+EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+NTFY_TOPIC_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+def is_valid_email(value):
+    return bool(value and EMAIL_RE.match(value))
+
+def is_valid_ntfy_topic(value):
+    return bool(value and NTFY_TOPIC_RE.match(value))
 
 def rfc5987_content_disposition(file_name):
     ascii_name = unicodedata.normalize('NFKD', file_name).encode('ascii','ignore').decode()

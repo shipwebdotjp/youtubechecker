@@ -26,7 +26,26 @@
     <tr>
         <th scope="row">Notify time</th>
         <td>{{data.push_time}} <a href="{{ url_for('pushtime')}}" class="btn btn-outline-primary mb-2"><i class="bi bi-clock-fill"></i> Update</a></td>
-    </tr>  
+    </tr>
+    <tr>
+        <th scope="row">Destinations</th>
+        <td>
+            {% if data.notifications %}
+                {% for notification in data.notifications %}
+                <div>
+                    <strong>{{ notification['type'] }}</strong>:
+                    {{ notification['target'] }}
+                    {% if not notification['enabled'] %}<span class="text-muted">(off)</span>{% endif %}
+                    {% if notification['last_sent_at'] %}<br><small class="text-muted">Last sent: {{ notification['last_sent_at'] }}</small>{% endif %}
+                    {% if notification['last_error'] %}<br><span class="text-danger">{{ notification['last_error'] }}</span>{% endif %}
+                </div>
+                {% endfor %}
+            {% else %}
+                <span class="text-muted">Not configured</span>
+            {% endif %}
+            <a href="{{ url_for('account_notify') }}" class="btn btn-outline-primary mb-2"><i class="bi bi-envelope-fill"></i> Update</a>
+        </td>
+    </tr>
 </table>
 <a href="{{ url_for('account_delete')}}" class="btn btn-outline-danger btn-lg btn-block"><i class="bi bi-trash-fill"></i> Delete Account</a><br>
 {%- endblock %}

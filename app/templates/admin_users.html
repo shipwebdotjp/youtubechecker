@@ -9,6 +9,7 @@
                 <th>Profile Picture</th>
                 <th>Push Time</th>
                 <th>Notify</th>
+                <th>Destinations</th>
                 <th>Language</th>
             </tr>
         </thead>
@@ -26,6 +27,18 @@
                     {{ user['push_time'][:2] }}:{{ user['push_time'][2:] }}
                 </td>
                 <td>{{ user['notify_token'] or '' }}</td>
+                <td>
+                    {% for notification in notifications_by_user.get(user['id'], []) %}
+                    <div>
+                        <strong>{{ notification['type'] }}</strong>: {{ notification['target'] }}
+                        {% if not notification['enabled'] %}<span class="text-muted">(off)</span>{% endif %}
+                        {% if notification['last_sent_at'] %}<br><small class="text-muted">Last sent: {{ notification['last_sent_at'] }}</small>{% endif %}
+                        {% if notification['last_error'] %}<br><span class="text-danger">{{ notification['last_error'] }}</span>{% endif %}
+                    </div>
+                    {% else %}
+                    <span class="text-muted">Not configured</span>
+                    {% endfor %}
+                </td>
                 <td>{{ user['lang'] or '' }}</td>
             </tr>
             {% endfor %}

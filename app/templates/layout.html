@@ -67,6 +67,12 @@
 </nav>
 <div class="container">
     <h1 class="mt-2">{{ title }}</h1>
+    {% if needs_notification_setup %}
+    <div class="alert alert-warning" role="alert">
+        No notification destination is enabled.
+        <a href="{{ url_for('account_notify') }}">Set up email or ntfy</a>.
+    </div>
+    {% endif %}
     {% with messages =  get_flashed_messages(with_categories=true) %}
     {% if messages %}
         {% for category, message in messages %}

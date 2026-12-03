@@ -42,6 +42,10 @@ class User(UserMixin):
     def delete(id_):
         db = get_db()
         db.execute(
+            "DELETE FROM user_notification WHERE userid = ?",
+            (id_,),
+        )
+        db.execute(
             "DELETE FROM user WHERE id = ?",
             (id_,),
         )

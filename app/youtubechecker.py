@@ -6,6 +6,8 @@ import datetime
 import re
 import json
 import sqlite3
+import html
+import secrets
 import click
 from apiclient.discovery import build
 from googleapiclient import errors
@@ -282,35 +284,348 @@ def job(): # Youtube Data APIへアクセスする
     return f'Channel Count: {channelCount:,d} ({str(change_format(channelChange))}) User Count: {userCount:,d} ({str(change_format(userChange))}) Video Count: {videoCount:,d} ({str(change_format(videoChange))})'
 
 
+def generate_ntfy_topic():
+    return 'ytc-' + secrets.token_urlsafe(12).replace('=', '').lower()
+
+def get_user_notifications(user_id):
+    return query_db(
+        'select * from user_notification where userid = ? order by type',
+        [user_id],
+    )
+
+def save_user_notification(user_id, notification_type, target, enabled):
+    db = get_db()
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    existing = query_db(
+        'select * from user_notification where userid = ? and type = ?',
+        [user_id, notification_type], True,
+    )
+    if existing:
+        db.execute(
+            'update user_notification set target = ?, enabled = ?, last_error = null, updated_at = ? where id = ?',
+            (target, 1 if enabled else 0, now, existing['id']),
+        )
+    else:
+        db.execute(
+            'insert into user_notification (userid, type, target, enabled, created_at, updated_at) values (?,?,?,?,?,?)',
+            (user_id, notification_type, target, 1 if enabled else 0, now, now),
+        )
+    db.commit()
+
+def delete_user_notification(user_id, notification_type):
+    db = get_db()
+    db.execute(
+        'delete from user_notification where userid = ? and type = ?',
+        (user_id, notification_type),
+    )
+    db.commit()
+
+def _int_or_zero(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+def format_channel_line(channel):
+    return (
+        (channel['title'] or '') +
+        ' 🔔: ' + functions.human_format(_int_or_zero(channel['subscriberCount'])) +
+        ' (' + change_format(_int_or_zero(channel['subscriberChange'])) + ')' +
+        ' 👀: ' + functions.human_format(_int_or_zero(channel['viewCount'])) +
+        ' (' + change_format(_int_or_zero(channel['viewChange'])) + ')' +
+        ' 🎞: ' + functions.human_format(_int_or_zero(channel['videoCount'])) +
+        ' (' + change_format(_int_or_zero(channel['videoChange'])) + ')'
+    )
+
+def format_video_line(video):
+    return (
+        (video['title'] or '')[:15] +
+        ' 👀: ' + functions.human_format(_int_or_zero(video['viewCount'])) +
+        ' (' + change_format(_int_or_zero(video['viewChange'])) + ')' +
+        ' 👍: ' + functions.human_format(_int_or_zero(video['likeCount'])) +
+        ' (' + change_format(_int_or_zero(video['likeChange'])) + ')' +
+        ' 👎: ' + functions.human_format(_int_or_zero(video['dislikeCount'])) +
+        ' (' + change_format(_int_or_zero(video['dislikeChange'])) + ')' +
+        ' 💬: ' + functions.human_format(_int_or_zero(video['commentCount'])) +
+        ' (' + change_format(_int_or_zero(video['commentChange'])) + ')'
+    )
+
+def build_digest(user_id, categories):
+    channels = list()
+    if 'channel' in categories:
+        for channel in query_db(
+            'select user_channel.channelid,channel.title,channel.publish_at,channel.subscriberCount,channel.viewCount,channel.videoCount,channel.commentCount,channel.subscriberChange,channel.viewChange,channel.videoChange,channel.commentChange from user_channel left outer join channel on user_channel.channelid = channel.channelid where user_channel.userid = ?',
+            [user_id],
+        ):
+            channels.append(dict(channel))
+
+    videos = list()
+    if 'video' in categories:
+        for video in query_db(
+            'select user_video.videoid,video.title,video.publish_at,video.duration,video.viewCount,video.likeCount,video.dislikeCount,video.commentCount,video.viewChange,video.likeChange,video.dislikeChange,video.commentChange from user_video left outer join video on user_video.videoid = video.videoid where user_video.userid = ?',
+            [user_id],
+        ):
+            videos.append(dict(video))
+
+    return {'channels': channels, 'videos': videos}
+
+def build_email_content(digest):
+    date = datetime.datetime.now().strftime('%Y-%m-%d')
+    subject = 'Youtube Checker daily report - ' + date
+    text_lines = ['Youtube Checker daily report (' + date + ')', '']
+
+    if digest['channels']:
+        text_lines.append('Channels')
+        text_lines.extend(format_channel_line(channel) for channel in digest['channels'])
+        text_lines.append('')
+    if digest['videos']:
+        text_lines.append('Videos')
+        text_lines.extend(format_video_line(video) for video in digest['videos'])
+        text_lines.append('')
+    text_lines.append('Open: ' + settings.SITE_URL + '/channellist')
+    text_lines.append('Settings: ' + settings.SITE_URL + '/account/notify')
+    text = '\n'.join(text_lines)
+
+    html_parts = [
+        '<h2>Youtube Checker daily report</h2>',
+        '<p>' + html.escape(date) + '</p>',
+    ]
+    if digest['channels']:
+        html_parts.append(
+            '<h3>Channels</h3>'
+            '<table border="1" cellpadding="4" cellspacing="0">'
+            '<tr><th>Channel</th><th>Subscriber</th><th>View</th><th>Video</th></tr>'
+        )
+        for channel in digest['channels']:
+            html_parts.append(
+                '<tr><td>{}</td><td>{} ({})</td><td>{} ({})</td><td>{} ({})</td></tr>'.format(
+                    html.escape(str(channel['title'] or '')),
+                    functions.human_format(_int_or_zero(channel['subscriberCount'])),
+                    html.escape(change_format(_int_or_zero(channel['subscriberChange']))),
+                    functions.human_format(_int_or_zero(channel['viewCount'])),
+                    html.escape(change_format(_int_or_zero(channel['viewChange']))),
+                    functions.human_format(_int_or_zero(channel['videoCount'])),
+                    html.escape(change_format(_int_or_zero(channel['videoChange']))),
+                )
+            )
+        html_parts.append('</table>')
+    if digest['videos']:
+        html_parts.append(
+            '<h3>Videos</h3>'
+            '<table border="1" cellpadding="4" cellspacing="0">'
+            '<tr><th>Video</th><th>View</th><th>Like</th><th>Comment</th></tr>'
+        )
+        for video in digest['videos']:
+            html_parts.append(
+                '<tr><td>{}</td><td>{} ({})</td><td>{} ({})</td><td>{} ({})</td></tr>'.format(
+                    html.escape(str(video['title'] or '')),
+                    functions.human_format(_int_or_zero(video['viewCount'])),
+                    html.escape(change_format(_int_or_zero(video['viewChange']))),
+                    functions.human_format(_int_or_zero(video['likeCount'])),
+                    html.escape(change_format(_int_or_zero(video['likeChange']))),
+                    functions.human_format(_int_or_zero(video['commentCount'])),
+                    html.escape(change_format(_int_or_zero(video['commentChange']))),
+                )
+            )
+        html_parts.append('</table>')
+    html_parts.append(
+        '<p><a href="{}">Open Youtube Checker</a></p>'.format(
+            html.escape(settings.SITE_URL + '/channellist')
+        )
+    )
+    return subject, text, ''.join(html_parts)
+
+def build_ntfy_content(digest):
+    date = datetime.datetime.now().strftime('%Y-%m-%d')
+    title = 'Youtube Checker daily report ' + date
+    lines = list()
+
+    for channel in digest['channels'][:5]:
+        lines.append(
+            (channel['title'] or '') + ': 🔔 ' +
+            functions.human_format(_int_or_zero(channel['subscriberCount'])) +
+            ' (' + change_format(_int_or_zero(channel['subscriberChange'])) + ')'
+        )
+    if len(digest['channels']) > 5:
+        lines.append('...and {} more channels'.format(len(digest['channels']) - 5))
+
+    if not digest['channels']:
+        for video in digest['videos'][:5]:
+            lines.append(
+                (video['title'] or '')[:20] + ': 👀 ' +
+                functions.human_format(_int_or_zero(video['viewCount'])) +
+                ' (' + change_format(_int_or_zero(video['viewChange'])) + ')'
+            )
+        if len(digest['videos']) > 5:
+            lines.append('...and {} more videos'.format(len(digest['videos']) - 5))
+    elif digest['videos']:
+        lines.append('Videos: {} updated'.format(len(digest['videos'])))
+
+    lines.append('Open: ' + settings.SITE_URL + '/channellist')
+    message = '\n'.join(lines)
+    if len(message.encode('utf-8')) > 3900:
+        message = message.encode('utf-8')[:3900].decode('utf-8', 'ignore')
+    return title, message
+
+def send_resend_email(to, subject, text, html_body):
+    if not settings.RESEND_API_KEY:
+        raise RuntimeError('RESEND_API_KEY is not set')
+
+    response = requests.post(
+        'https://api.resend.com/emails',
+        headers={
+            'Authorization': 'Bearer ' + settings.RESEND_API_KEY,
+            'Content-Type': 'application/json',
+        },
+        json={
+            'from': settings.NOTIFY_FROM,
+            'to': [to],
+            'subject': subject,
+            'text': text,
+            'html': html_body,
+        },
+        timeout=20,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError('Resend error {}: {}'.format(response.status_code, response.text[:300]))
+    return response
+
+def send_ntfy(topic, title, message):
+    response = requests.post(
+        settings.NTFY_BASE_URL + '/' + topic,
+        data=message.encode('utf-8'),
+        headers={
+            'Title': title,
+            'Click': settings.SITE_URL + '/channellist',
+            'Tags': 'chart_with_upwards_trend',
+            'Content-Type': 'text/plain; charset=utf-8',
+        },
+        timeout=15,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError('ntfy error {}: {}'.format(response.status_code, response.text[:300]))
+    return response
+
+def send_test_notification(notification_type, target):
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    if notification_type == 'email':
+        subject = 'Youtube Checker test notification'
+        text = 'This is a test notification from Youtube Checker at ' + now + '.'
+        html_body = '<p>This is a test notification from Youtube Checker at ' + html.escape(now) + '.</p>'
+        return send_resend_email(target, subject, text, html_body)
+    if notification_type == 'ntfy':
+        return send_ntfy(
+            target,
+            'Youtube Checker test',
+            'This is a test notification from Youtube Checker at ' + now + '.',
+        )
+    raise ValueError('Unknown notification type')
+
+def send_notify_to_user(user_id, categories=('channel', 'video'), manual=False):
+    """設定済みの配信先へ通知する。manual=True は一時停止中でも送る。"""
+    destinations = query_db(
+        'select * from user_notification where userid = ? and enabled = 1',
+        [user_id],
+    )
+    if not destinations:
+        if manual:
+            return {'sent': [], 'errors': ['No notification destinations are configured.']}
+        return {'sent': [], 'errors': []}
+
+    if not manual:
+        user = query_db('select notify_token from user where id = ?', [user_id], True)
+        if not user or user['notify_token'] != 'enabled':
+            return {'sent': [], 'errors': []}
+
+    digest = build_digest(user_id, categories)
+    if not digest['channels'] and not digest['videos']:
+        if manual:
+            return {'sent': [], 'errors': ['No channels or videos to notify.']}
+        return {'sent': [], 'errors': []}
+
+    destination_types = set(destination['type'] for destination in destinations)
+    email_content = build_email_content(digest) if 'email' in destination_types else None
+    ntfy_content = build_ntfy_content(digest) if 'ntfy' in destination_types else None
+    today = datetime.datetime.now().strftime('%Y-%m-%d')
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    db = get_db()
+    result = {'sent': [], 'errors': []}
+
+    for destination in destinations:
+        if not manual and destination['last_sent_at'] and destination['last_sent_at'][:10] == today:
+            continue
+
+        try:
+            if destination['type'] == 'email':
+                send_resend_email(destination['target'], *email_content)
+            elif destination['type'] == 'ntfy':
+                send_ntfy(destination['target'], *ntfy_content)
+            else:
+                raise RuntimeError('Unknown notification type: ' + str(destination['type']))
+
+            if manual:
+                db.execute(
+                    'update user_notification set last_error = null, updated_at = ? where id = ?',
+                    (now, destination['id']),
+                )
+            else:
+                db.execute(
+                    'update user_notification set last_sent_at = ?, last_error = null, updated_at = ? where id = ?',
+                    (now, now, destination['id']),
+                )
+            result['sent'].append(destination['type'])
+        except Exception as err:
+            message = str(err)[:500]
+            db.execute(
+                'update user_notification set last_error = ?, updated_at = ? where id = ?',
+                (message, now, destination['id']),
+            )
+            result['errors'].append('{}: {}'.format(destination['type'], message))
+
+    db.commit()
+    return result
+
 def send_notify_each_user():
-    nowtime = datetime.datetime.now().strftime('%H%M')
-    for user in query_db('select id, notify_token from user where push_time = ?', [nowtime]):
-        if user['id'].startswith('U') and user['notify_token']:
-            send_notify_from_user(user['id'],['channel','video'])
-            print('Send notify to '+user['id'])
-    print("finished at "+nowtime)    
+    lock_file = None
+    fcntl_module = None
+    try:
+        import fcntl as fcntl_module
+        lock_path = os.path.join(os.path.dirname(__file__), 'log', 'notify.lock')
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        lock_file = open(lock_path, 'w')
+        try:
+            fcntl_module.flock(lock_file, fcntl_module.LOCK_EX | fcntl_module.LOCK_NB)
+        except BlockingIOError:
+            lock_file.close()
+            print('Notification job is already running.')
+            return
+    except ImportError:
+        fcntl_module = None
+    except Exception as err:
+        if lock_file:
+            lock_file.close()
+        print('Could not acquire notification lock: ' + str(err))
+        return
 
-def send_notify_from_user(user_id,category):
-    if 'channel' in category:
-        result = list()
-        for channel in query_db('select user_channel.channelid,channel.title,channel.publish_at,channel.subscriberCount,channel.viewCount,channel.videoCount,channel.commentCount,channel.subscriberChange,channel.viewChange,channel.videoChange,channel.commentChange from user_channel left outer join channel on user_channel.channelid = channel.channelid where user_channel.userid = ?',
-            [user_id]):
-            result.append(
-                channel['title']+
-                ' 🔔: '+functions.human_format(int(0 if channel['subscriberCount'] is None else channel['subscriberCount']))+ ' ('+str(change_format(channel['subscriberChange']))+')'+
-                ' 👀: '+functions.human_format(int(channel['viewCount']))+ ' ('+str(change_format(channel['viewChange']))+')'+
-                ' 🎞: '+functions.human_format(int(channel['videoCount']))+ ' ('+str(change_format(channel['videoChange']))+')')
-        n = 10
-        for split_result in [result[idx:idx + n] for idx in range(0,len(result), n)]: # リストを10ずつ分割（長すぎると切れるため）
-            send_line_push(user_id,[{"type":"text","text":'\n'+'\n'.join(split_result)}])
-
-    if 'video' in category:
-        video_result = list()
-        for video in query_db('select user_video.videoid,video.title,video.publish_at,video.duration,video.viewCount,video.likeCount,video.dislikeCount,video.commentCount,video.viewChange,video.likeChange,video.dislikeChange,video.commentChange from user_video left outer join video on user_video.videoid = video.videoid where user_video.userid = ?', [user_id]):
-            video_result.append(video['title'][:15]+' 👀: '+functions.human_format(int(0 if video['viewCount'] is None else video['viewCount']))+ ' ('+str(change_format(video['viewChange']))+')'+' 👍: '+functions.human_format(int(0 if video['likeCount'] is None else video['likeCount']))+ ' ('+str(change_format(video['likeChange']))+')'+' 👎: '+functions.human_format(int(0 if video['dislikeCount'] is None else video['dislikeCount']))+ ' ('+str(change_format(video['dislikeChange']))+')'+' 💬: '+functions.human_format(int(0 if video['commentCount'] is None else video['commentCount']))+ ' ('+str(change_format(video['commentChange']))+')')
-        n = 10
-        for split_result in [video_result[idx:idx + n] for idx in range(0,len(video_result), n)]: # リストを10ずつ分割（長すぎると切れるため）
-            send_line_push(user_id,[{"type":"text","text":'\n'+'\n'.join(split_result)}])
+    try:
+        nowtime = datetime.datetime.now().strftime('%H%M')
+        for user in query_db('select id from user where push_time = ? and notify_token = ?', [nowtime, 'enabled']):
+            try:
+                result = send_notify_to_user(user['id'], ['channel', 'video'], manual=False)
+            except Exception as err:
+                print('Notify error for {}: {}'.format(user['id'], str(err)[:500]))
+                continue
+            if result['sent']:
+                print('Sent notify to {} ({})'.format(user['id'], ', '.join(result['sent'])))
+                if 'email' in result['sent']:
+                    time.sleep(0.6)  # keep below Resend's default rate limit
+            for error in result['errors']:
+                print('Notify error for {}: {}'.format(user['id'], error))
+        print('finished at ' + nowtime)
+    finally:
+        if lock_file and fcntl_module:
+            fcntl_module.flock(lock_file, fcntl_module.LOCK_UN)
+            lock_file.close()
 
 def change_format(change):
     change = ('+' if change > 0 else ('±' if change == 0 else '')) + "{:,}".format(change) # プラスの場合は先頭に＋をつける

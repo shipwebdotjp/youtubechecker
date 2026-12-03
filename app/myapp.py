@@ -11,6 +11,8 @@ import click
 import re
 import requests
 import math
+import secrets
+import time
 #import gspread
 
 from io import StringIO
@@ -41,6 +43,38 @@ app.config['LINE_ADMIN_ID'] = settings.LINE_ADMIN_ID
 @app.context_processor
 def inject_settings():
     return dict(settings=settings)
+
+@app.context_processor
+def inject_notification_state():
+    if not current_user.is_authenticated:
+        return dict(has_notification_destinations=False, needs_notification_setup=False)
+
+    destination = query_db(
+        'select 1 from user_notification where userid = ? and enabled = 1 limit 1',
+        [current_user.id], True,
+    )
+    has_destinations = bool(destination)
+    user = query_db('select notify_token from user where id = ?', [current_user.id], True)
+    needs_setup = bool(user and user['notify_token']) and not has_destinations
+    return dict(
+        has_notification_destinations=has_destinations,
+        needs_notification_setup=needs_setup,
+    )
+
+def get_csrf_token():
+    token = session.get('_csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['_csrf_token'] = token
+    return token
+
+def validate_csrf():
+    token = session.get('_csrf_token')
+    if not token or token != request.form.get('_csrf_token'):
+        abort(400)
+
+app.jinja_env.globals['csrf_token'] = get_csrf_token
+
 os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
 
 # register blueprint modules
@@ -250,14 +284,13 @@ def videodownload(channelid):
 
 
 @app.route('/docheck')
+@login_required
 def docheck():
-    user = query_db('select id from user where id = ?', [current_user.id],True)
-    if user['id'].startswith('U'):
-        youtubechecker.send_notify_from_user(user['id'],['channel'])
-        flash('Plese see your LINE!', 'alert-success')
-    else:
-        flash('Plese link to LINE first!', 'alert-warning')
-    
+    result = youtubechecker.send_notify_to_user(current_user.id, ['channel'], manual=True)
+    if result['sent']:
+        flash('Notification sent to: ' + ', '.join(result['sent']), 'alert-success')
+    for error in result['errors']:
+        flash(error, 'alert-warning')
     return redirect(url_for('channellist'))
 
 @app.route('/requestcheckvideo/<channelid>')
@@ -363,10 +396,12 @@ def logout():
 @login_required
 def account():
     userdata = query_db('select push_time,notify_token from user where id = ?',(current_user.id,),True)
+    notifications = youtubechecker.get_user_notifications(current_user.id)
     newdata = {
         'title':'Account',
         'push_time':userdata['push_time'][:2]+":"+userdata['push_time'][2:],
-        'notify_token':userdata['notify_token']
+        'notify_token':userdata['notify_token'],
+        'notifications':notifications,
         }
     return render_template('account.html',title=newdata['title'],data=newdata)
 
@@ -408,7 +443,7 @@ def pushtime():
             db.commit()
             flash('Your notify time was updated!', 'alert-success')
             if session.get("newregister") == 1:
-                return redirect(url_for("gonotify"))
+                return redirect(url_for("account_notify"))
             #else:
             #    return redirect(url_for("account"))
         else:
@@ -420,6 +455,132 @@ def pushtime():
         min = userdata['push_time'][2:]
     newdata = {'title':'Notify time','hour':hour,'min':min}
     return render_template('pushtime.html',title=newdata['title'],data=newdata)
+
+def _render_account_notify(email, email_enabled, ntfy_topic, ntfy_enabled, notify_enabled):
+    rows = {row['type']: row for row in youtubechecker.get_user_notifications(current_user.id)}
+    return render_template(
+        'account_notify.html',
+        title='Notification Settings',
+        email=email,
+        email_enabled=email_enabled,
+        ntfy_topic=ntfy_topic,
+        ntfy_enabled=ntfy_enabled,
+        notify_enabled=notify_enabled,
+        ntfy_url=settings.NTFY_BASE_URL + '/' + ntfy_topic,
+        email_error=rows['email']['last_error'] if 'email' in rows else None,
+        ntfy_error=rows['ntfy']['last_error'] if 'ntfy' in rows else None,
+    )
+
+@app.route('/account/notify', methods=['GET', 'POST'])
+@login_required
+def account_notify():
+    rows = {row['type']: row for row in youtubechecker.get_user_notifications(current_user.id)}
+    user = query_db('select notify_token from user where id = ?', [current_user.id], True)
+    email_row = rows.get('email')
+    ntfy_row = rows.get('ntfy')
+
+    email = email_row['target'] if email_row else ''
+    email_enabled = bool(email_row and email_row['enabled'])
+    if ntfy_row:
+        ntfy_topic = ntfy_row['target']
+    else:
+        ntfy_topic = session.get('_ntfy_topic_candidate')
+        if not ntfy_topic:
+            ntfy_topic = youtubechecker.generate_ntfy_topic()
+            session['_ntfy_topic_candidate'] = ntfy_topic
+    ntfy_enabled = bool(ntfy_row and ntfy_row['enabled'])
+    notify_enabled = bool(user and user['notify_token'])
+    if session.get('newregister') == 1 and not rows:
+        notify_enabled = True
+
+    if request.method == 'POST':
+        validate_csrf()
+        action = request.form.get('action', 'save')
+        email = (request.form.get('email') or '').strip()
+        email_enabled = request.form.get('email_enabled') == 'on'
+        ntfy_topic = (request.form.get('ntfy_topic') or '').strip()
+        ntfy_enabled = request.form.get('ntfy_enabled') == 'on'
+        notify_enabled = request.form.get('notify_enabled') == 'on'
+
+        if action == 'regenerate':
+            ntfy_topic = youtubechecker.generate_ntfy_topic()
+            session['_ntfy_topic_candidate'] = ntfy_topic
+            flash('A new ntfy topic was generated. Save to apply it.', 'alert-success')
+            return _render_account_notify(email, email_enabled, ntfy_topic, ntfy_enabled, notify_enabled)
+
+        if not ntfy_topic:
+            ntfy_topic = youtubechecker.generate_ntfy_topic()
+
+        errors = list()
+        if email_enabled and not functions.is_valid_email(email):
+            errors.append('Enter a valid email address.')
+        if ntfy_enabled and not functions.is_valid_ntfy_topic(ntfy_topic):
+            errors.append('The ntfy topic is invalid.')
+        if errors:
+            for error in errors:
+                flash(error, 'alert-warning')
+            return _render_account_notify(email, email_enabled, ntfy_topic, ntfy_enabled, notify_enabled)
+
+        db = get_db()
+        db.execute(
+            'UPDATE user SET notify_token = ? WHERE id = ?',
+            ('enabled' if notify_enabled else None, current_user.id),
+        )
+        db.commit()
+
+        if email:
+            youtubechecker.save_user_notification(current_user.id, 'email', email, email_enabled)
+        else:
+            youtubechecker.delete_user_notification(current_user.id, 'email')
+        if ntfy_topic:
+            youtubechecker.save_user_notification(current_user.id, 'ntfy', ntfy_topic, ntfy_enabled)
+        else:
+            youtubechecker.delete_user_notification(current_user.id, 'ntfy')
+        session.pop('_ntfy_topic_candidate', None)
+
+        flash('Notification settings saved.', 'alert-success')
+        if session.get('newregister') == 1:
+            return redirect(url_for('channellist'))
+        return redirect(url_for('account_notify'))
+
+    return _render_account_notify(email, email_enabled, ntfy_topic, ntfy_enabled, notify_enabled)
+
+@app.route('/account/notify/test', methods=['POST'])
+@login_required
+def account_notify_test():
+    validate_csrf()
+    action = request.form.get('action')
+    if action == 'test_email':
+        notification_type = 'email'
+        target = (request.form.get('email') or '').strip()
+        if not functions.is_valid_email(target):
+            flash('Enter a valid email address before sending a test.', 'alert-warning')
+            return redirect(url_for('account_notify'))
+    elif action == 'test_ntfy':
+        notification_type = 'ntfy'
+        target = (request.form.get('ntfy_topic') or '').strip()
+        if not functions.is_valid_ntfy_topic(target):
+            flash('The ntfy topic is invalid.', 'alert-warning')
+            return redirect(url_for('account_notify'))
+    else:
+        abort(400)
+
+    last_test = session.get('_last_notification_test', 0)
+    if time.time() - last_test < 15:
+        flash('Please wait a few seconds before sending another test.', 'alert-warning')
+        return redirect(url_for('account_notify'))
+
+    try:
+        youtubechecker.send_test_notification(notification_type, target)
+    except Exception as err:
+        flash('Test failed: ' + str(err)[:200], 'alert-warning')
+    else:
+        session['_last_notification_test'] = time.time()
+        if notification_type == 'ntfy':
+            flash('Test sent. If nothing arrives, subscribe to ' + settings.NTFY_BASE_URL + '/' + target + ' in the ntfy app.', 'alert-success')
+        else:
+            flash('Test email sent.', 'alert-success')
+    return redirect(url_for('account_notify'))
 
 @app.route('/notify/disable')
 @login_required
@@ -449,7 +610,16 @@ def admin_dashboard():
 @admin_required
 def admin_users():
     users = query_db('SELECT * FROM user')
-    return render_template('admin_users.html', title='User List', users=users)
+    notifications = query_db('SELECT * FROM user_notification ORDER BY userid, type')
+    notifications_by_user = dict()
+    for notification in notifications:
+        notifications_by_user.setdefault(notification['userid'], list()).append(notification)
+    return render_template(
+        'admin_users.html',
+        title='User List',
+        users=users,
+        notifications_by_user=notifications_by_user,
+    )
 
 @app.route('/admin/channels')
 @admin_required
@@ -522,6 +692,7 @@ def admin_channel_detail(channelid):
 @app.route('/admin/channels/<channelid>/delete', methods=['POST'])
 @admin_required
 def admin_channel_delete(channelid):
+    validate_csrf()
     channel = query_db('select title from channel where channelid = ?', (channelid,), True)
     if not channel:
         abort(404)
