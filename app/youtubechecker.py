@@ -74,12 +74,70 @@ def custom_to_id(name):
 def deletechannel(channelid):
     if not query_db('select * from user_channel where channelid = ?',[channelid],True): # 使用しているユーザーがほかにいない
         db = get_db()
-        db.execute("DELETE FROM channel where channelid = ?", (channelid,))
-        db.execute("DELETE FROM channel_history where channelid = ?", (channelid,))
-        db.commit()
+        try:
+            db.execute("DELETE FROM channel where channelid = ?", (channelid,))
+            db.execute("DELETE FROM channel_history where channelid = ?", (channelid,))
+            db.execute("DELETE FROM channel_video where channelid = ?", (channelid,))
+            db.execute("DELETE FROM video_waiting where channelid = ?", (channelid,))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         return True
     else:
         return False
+
+def get_channel_videoids(channelid):
+    """チャンネルに紐づく動画IDを video テーブルと channel_video の両方から集める。"""
+    videoids = set()
+    for video in query_db('select videoid from video where channelid = ?', [channelid]):
+        videoids.add(video['videoid'])
+
+    channel_video = query_db('select video from channel_video where channelid = ?', [channelid], True)
+    if channel_video and channel_video['video']:
+        try:
+            videos = json.loads(channel_video['video'])
+        except (TypeError, ValueError):
+            videos = []
+        for video in videos or []:
+            if isinstance(video, dict) and video.get('videoId'):
+                videoids.add(video['videoId'])
+    return videoids
+
+def get_channel_delete_counts(channelid):
+    """管理者削除の確認画面に表示する影響範囲を返す。"""
+    followers = query_db('select count(*) from user_channel where channelid = ?', [channelid], True)
+    history = query_db('select count(*) from channel_history where channelid = ?', [channelid], True)
+    return {
+        'followers': int(followers[0]) if followers else 0,
+        'history': int(history[0]) if history else 0,
+        'videos': len(get_channel_videoids(channelid)),
+    }
+
+def delete_channel_completely(channelid):
+    """管理者用: チャンネルと関連する履歴・動画・ユーザー登録をすべて削除する。"""
+    counts = get_channel_delete_counts(channelid)
+    videoids = list(get_channel_videoids(channelid))
+    db = get_db()
+    try:
+        if videoids:
+            placeholders = ','.join('?' for _ in videoids)
+            params = tuple(videoids)
+            db.execute('DELETE FROM user_video WHERE videoid IN ({})'.format(placeholders), params)
+            db.execute('DELETE FROM video_history WHERE videoid IN ({})'.format(placeholders), params)
+        counts['video_rows'] = db.execute(
+            'DELETE FROM video WHERE channelid = ?', (channelid,)
+        ).rowcount
+        db.execute('DELETE FROM user_channel WHERE channelid = ?', (channelid,))
+        db.execute('DELETE FROM channel_history WHERE channelid = ?', (channelid,))
+        db.execute('DELETE FROM channel_video WHERE channelid = ?', (channelid,))
+        db.execute('DELETE FROM video_waiting WHERE channelid = ?', (channelid,))
+        db.execute('DELETE FROM channel WHERE channelid = ?', (channelid,))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return counts
 
 def send_line_push(to,messages):
     line_message_token = settings.LINE_MESSAGING_TOKEN

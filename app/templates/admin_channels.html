@@ -1,0 +1,63 @@
+{% extends "layout.html" %}
+{% block content %}
+<form action="{{ url_for('admin_channels') }}" method="GET" class="form-inline mb-3">
+    <input type="text" name="q" value="{{ q }}" class="form-control mr-2 mb-2" placeholder="Title or Channel ID">
+    <button type="submit" class="btn btn-outline-primary mb-2">Search</button>
+    {% if q %}
+    <a href="{{ url_for('admin_channels') }}" class="btn btn-link mb-2">Clear</a>
+    {% endif %}
+</form>
+
+{% if data %}
+<div class="table-responsive">
+    <table class="table table-bordered table-striped">
+        <thead>
+            <tr>
+                <th scope="col">Channel Name</th>
+                <th scope="col">Channel ID</th>
+                <th scope="col">Subscriber</th>
+                <th scope="col">Followers</th>
+                <th scope="col">History</th>
+                <th scope="col">Videos</th>
+                <th scope="col">Last History</th>
+                <th scope="col">Delete</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in data %}
+            <tr>
+                <td><a href="{{ url_for('channel', channelid=item['channelid']) }}">{{ item['title'] }}</a></td>
+                <td>{{ item['channelid'] }}</td>
+                <td>{{ "{:,}".format(item['subscriberCount'] | int) }}</td>
+                <td>{{ item['follower_count'] }}</td>
+                <td>{{ item['history_count'] }}</td>
+                <td>{{ item['registered_video_count'] }}</td>
+                <td>{{ item['last_history'][:10] if item['last_history'] else '-' }}</td>
+                <td><a href="{{ url_for('admin_channel_detail', channelid=item['channelid']) }}" class="btn btn-outline-danger btn-block"><i class="bi bi-trash-fill"></i></a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% if pager['page_max'] > 0 %}
+<nav aria-label="Channel pagination">
+    <ul class="pagination">
+        {% if pager['page'] > 0 %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('admin_channels', page=pager['page'] - 1, q=q) }}">Previous</a></li>
+        {% endif %}
+        {% for page in pager['list'] %}
+        <li class="page-item {% if page == pager['page'] %}active{% endif %}"><a class="page-link" href="{{ url_for('admin_channels', page=page, q=q) }}">{{ page + 1 }}</a></li>
+        {% endfor %}
+        {% if pager['page'] < pager['page_max'] %}
+        <li class="page-item"><a class="page-link" href="{{ url_for('admin_channels', page=pager['page'] + 1, q=q) }}">Next</a></li>
+        {% endif %}
+    </ul>
+</nav>
+{% endif %}
+
+<p class="text-muted">{{ pager['num_all'] }} channels{% if q %} matching "{{ q }}"{% endif %}</p>
+{% else %}
+<p class="text-muted">No channels found.</p>
+{% endif %}
+{% endblock %}

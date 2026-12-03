@@ -1,6 +1,7 @@
 from flask_login import UserMixin
 
 from db import get_db
+import settings
 
 
 class User(UserMixin):
@@ -8,6 +9,10 @@ class User(UserMixin):
         self.id = id_
         self.name = name
         self.profile_pic = profile_pic
+
+    @property
+    def is_admin(self):
+        return bool(settings.LINE_ADMIN_ID) and self.id == settings.LINE_ADMIN_ID
 
     @staticmethod
     def get(user_id):

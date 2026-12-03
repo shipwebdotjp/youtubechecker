@@ -33,6 +33,18 @@
 			</ul>
 	        <ul class="navbar-nav">
 	            {% if current_user.is_authenticated %}
+	            {% if current_user.is_admin %}
+	            <li class="nav-item dropdown">
+		        <a class="nav-link dropdown-toggle" href="#" id="navbarAdminDropdown" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+		           Admin
+		        </a>
+		        <div class="dropdown-menu" aria-labelledby="navbarAdminDropdown">
+					<a class="dropdown-item" href="{{ url_for('admin_dashboard') }}">Dashboard</a>
+					<a class="dropdown-item" href="{{ url_for('admin_users') }}">Users</a>
+					<a class="dropdown-item" href="{{ url_for('admin_channels') }}">Channels</a>
+				</div>
+		        </li>
+	            {% endif %}
 	            <li class="nav-item dropdown">
 		        <a class="nav-link dropdown-toggle" href="#" id="navbarDropdown" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
 		           {{current_user.name}}
@@ -42,9 +54,6 @@
 					<a class="dropdown-item" href="{{ url_for('bp_video.videolist') }}">Videos</a>
 		        	<a class="dropdown-item" href="{{ url_for('account') }}">Account</a>
 					<a class="dropdown-item" href="{{ url_for('logout') }}">Sign Out</a>
-					{% if current_user.id == settings.LINE_ADMIN_ID %}
-						<a class="dropdown-item" href="{{ url_for('admin_users') }}">Admin Dashboard</a>
-					{% endif %}
 				</div>
 		        </li>
 	            {% else %}

@@ -37,6 +37,13 @@ LINE/Googleでのシングルサインオン機能，LINE Notifyとの連携機�
 1. input needed API Key to .env file. (you can copy .env.sample to .env and edit it.)  
  .envファイルに必要なAPIのキーを記入。（.env.sampleをコピーして使用可能）   
 
+## Admin
+Set `LINE_ADMIN_ID` in `app/.env` to the LINE user ID of the administrator.  
+After logging in with LINE, that user sees the Admin menu. The admin can view users and delete a channel together with its history, video data and all users' registrations.
+
+`app/.env` の `LINE_ADMIN_ID` に管理者のLINEユーザーIDを設定してください。  
+そのユーザーがLINEでログインすると管理メニューが表示されます。管理メニューからユーザー一覧の確認と、チャンネルの履歴・動画データ・全ユーザーの登録をまとめて削除できます。
+
 ## Requirements
 * Dcoker
 * Python 3

@@ -58,7 +58,7 @@ def admin_required(f):
     @wraps(f)
     @login_required
     def decorated_function(*args, **kwargs):
-        if current_user.id != settings.LINE_ADMIN_ID:
+        if not current_user.is_admin:
             abort(403)
         return f(*args, **kwargs)
     return decorated_function
@@ -419,11 +419,104 @@ def enable_notify():
     flash(ret, 'alert-success')
     return redirect(url_for('account'))
 
+@app.route('/admin')
+@admin_required
+def admin_dashboard():
+    stats = {
+        'user_count': int(query_db('select count(*) from user', (), True)[0]),
+        'channel_count': int(query_db('select count(*) from channel', (), True)[0]),
+        'video_count': int(query_db('select count(*) from video', (), True)[0]),
+    }
+    return render_template('admin_dashboard.html', title='Admin', stats=stats)
+
 @app.route('/admin/users')
 @admin_required
 def admin_users():
     users = query_db('SELECT * FROM user')
     return render_template('admin_users.html', title='User List', users=users)
+
+@app.route('/admin/channels')
+@admin_required
+def admin_channels():
+    q = (request.args.get('q') or '').strip()
+    try:
+        cur_page = int(request.args.get('page', '0'))
+    except (TypeError, ValueError):
+        return 'page error'
+    if cur_page < 0:
+        return 'page error'
+
+    num = 30
+    where = ''
+    args = list()
+    if q:
+        where = 'WHERE c.title LIKE ? OR c.channelid LIKE ?'
+        like = '%' + q + '%'
+        args = [like, like]
+
+    num_all_row = query_db('SELECT count(*) FROM channel c ' + where, args, True)
+    num_all = int(num_all_row[0]) if num_all_row else 0
+    page_max = max(0, (num_all - 1) // num) if num_all else 0
+    if cur_page > page_max:
+        cur_page = page_max
+
+    channels = query_db(
+        'SELECT c.*, '
+        '(SELECT count(*) FROM user_channel uc WHERE uc.channelid = c.channelid) AS follower_count, '
+        '(SELECT count(*) FROM channel_history ch WHERE ch.channelid = c.channelid) AS history_count, '
+        '(SELECT count(*) FROM video v WHERE v.channelid = c.channelid) AS registered_video_count, '
+        '(SELECT max(ch.date) FROM channel_history ch WHERE ch.channelid = c.channelid) AS last_history '
+        'FROM channel c ' + where + ' ORDER BY c.title COLLATE NOCASE ASC LIMIT ?, ?',
+        args + [cur_page * num, num],
+    )
+    pager = {
+        'page': cur_page,
+        'page_max': page_max,
+        'num_all': num_all,
+        'list': list(range(max(0, cur_page - 2), min(page_max, cur_page + 2) + 1)),
+    }
+    return render_template('admin_channels.html', title='Channel Management', data=channels, q=q, pager=pager)
+
+@app.route('/admin/channels/<channelid>')
+@admin_required
+def admin_channel_detail(channelid):
+    channel = query_db('select * from channel where channelid = ?', (channelid,), True)
+    if not channel:
+        abort(404)
+    followers = query_db(
+        'SELECT u.id, u.name FROM user_channel uc '
+        'LEFT JOIN user u ON uc.userid = u.id '
+        'WHERE uc.channelid = ? ORDER BY u.name',
+        (channelid,),
+    )
+    counts = youtubechecker.get_channel_delete_counts(channelid)
+    last_history = query_db(
+        'select max(date) as last_date from channel_history where channelid = ?',
+        (channelid,), True,
+    )
+    return render_template(
+        'admin_channel_detail.html',
+        title='Delete Channel',
+        data=channel,
+        followers=followers,
+        counts=counts,
+        last_history=last_history['last_date'] if last_history else None,
+    )
+
+@app.route('/admin/channels/<channelid>/delete', methods=['POST'])
+@admin_required
+def admin_channel_delete(channelid):
+    channel = query_db('select title from channel where channelid = ?', (channelid,), True)
+    if not channel:
+        abort(404)
+    counts = youtubechecker.delete_channel_completely(channelid)
+    flash(
+        'Deleted "{}" and all related data ({} users, {} history rows, {} videos).'.format(
+            channel['title'], counts['followers'], counts['history'], counts['videos']
+        ),
+        'alert-warning',
+    )
+    return redirect(url_for('admin_channels'))
 
 @app.route("/channellist", methods=["GET", "POST"])
 @login_required

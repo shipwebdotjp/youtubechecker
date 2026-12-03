@@ -1,0 +1,71 @@
+{% extends "layout.html" %}
+{% block content %}
+<div class="card mb-3">
+    <div class="card-body">
+        <h5 class="card-title">{{ data['title'] }}</h5>
+        <p class="text-muted mb-3">{{ data['channelid'] }}</p>
+        <dl class="row mb-0">
+            <dt class="col-sm-3">Subscriber</dt>
+            <dd class="col-sm-9">{{ "{:,}".format(data['subscriberCount'] | int) }}</dd>
+            <dt class="col-sm-3">View</dt>
+            <dd class="col-sm-9">{{ "{:,}".format(data['viewCount'] | int) }}</dd>
+            <dt class="col-sm-3">Video</dt>
+            <dd class="col-sm-9">{{ "{:,}".format(data['videoCount'] | int) }}</dd>
+            <dt class="col-sm-3">Last History</dt>
+            <dd class="col-sm-9">{{ last_history if last_history else '-' }}</dd>
+        </dl>
+    </div>
+</div>
+
+<div class="alert alert-danger">
+    <strong>Warning:</strong> This permanently deletes the channel, its history, its video data,
+    and removes it from every user's list. This cannot be undone.
+</div>
+
+<div class="row">
+    <div class="col-md-7 mb-3">
+        <div class="card h-100">
+            <div class="card-header">Affected Data</div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    <dt class="col-sm-5">Users following</dt>
+                    <dd class="col-sm-7">{{ counts['followers'] }}</dd>
+                    <dt class="col-sm-5">History rows</dt>
+                    <dd class="col-sm-7">{{ counts['history'] }}</dd>
+                    <dt class="col-sm-5">Videos (including snapshots)</dt>
+                    <dd class="col-sm-7">{{ counts['videos'] }}</dd>
+                </dl>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-5 mb-3">
+        <div class="card h-100">
+            <div class="card-header">Backup before deleting</div>
+            <div class="card-body">
+                <a href="{{ url_for('download', channelid=data['channelid']) }}" class="btn btn-outline-success btn-block mb-2"><i class="bi bi-download"></i> Download history CSV</a>
+                <a href="{{ url_for('videodownload', channelid=data['channelid']) }}" class="btn btn-outline-success btn-block"><i class="bi bi-download"></i> Download videos CSV</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header">Users following this channel</div>
+    <div class="card-body">
+        {% if followers %}
+        <ul class="list-unstyled mb-0">
+            {% for follower in followers %}
+            <li>{{ follower['name'] or '-' }} <span class="text-muted">({{ follower['id'] }})</span></li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-muted mb-0">No users are following this channel.</p>
+        {% endif %}
+    </div>
+</div>
+
+<form action="{{ url_for('admin_channel_delete', channelid=data['channelid']) }}" method="POST" onsubmit="return confirm('Delete this channel and all related data? This cannot be undone.');">
+    <button type="submit" class="btn btn-danger">Delete permanently</button>
+    <a href="{{ url_for('admin_channels') }}" class="btn btn-secondary">Cancel</a>
+</form>
+{% endblock %}
