@@ -1,5 +1,5 @@
 import sys
-sys.path.insert(0, '/usr/local/lib/python3.8/site-packages')
+sys.path.insert(0, '/usr/local/lib/python%d.%d/site-packages' % sys.version_info[:2])
 sys.path.insert(0, '/workspace/app')
 
 import os
