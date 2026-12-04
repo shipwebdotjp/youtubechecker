@@ -456,6 +456,15 @@ def pushtime():
     newdata = {'title':'Notify time','hour':hour,'min':min}
     return render_template('pushtime.html',title=newdata['title'],data=newdata)
 
+def _stash_notify_form():
+    session['_notify_form_values'] = {
+        'email': (request.form.get('email') or '').strip(),
+        'email_enabled': request.form.get('email_enabled') == 'on',
+        'ntfy_topic': (request.form.get('ntfy_topic') or '').strip(),
+        'ntfy_enabled': request.form.get('ntfy_enabled') == 'on',
+        'notify_enabled': request.form.get('notify_enabled') == 'on',
+    }
+
 def _render_account_notify(email, email_enabled, ntfy_topic, ntfy_enabled, notify_enabled):
     rows = {row['type']: row for row in youtubechecker.get_user_notifications(current_user.id)}
     return render_template(
@@ -493,8 +502,22 @@ def account_notify():
     if session.get('newregister') == 1 and not rows:
         notify_enabled = True
 
+    if request.method == 'GET':
+        stashed = session.pop('_notify_form_values', None)
+        if stashed:
+            email = stashed['email']
+            email_enabled = stashed['email_enabled']
+            ntfy_topic = stashed['ntfy_topic']
+            if not ntfy_topic:
+                ntfy_topic = youtubechecker.generate_ntfy_topic()
+            if not ntfy_row:
+                session['_ntfy_topic_candidate'] = ntfy_topic
+            ntfy_enabled = stashed['ntfy_enabled']
+            notify_enabled = stashed['notify_enabled']
+
     if request.method == 'POST':
         validate_csrf()
+        session.pop('_notify_form_values', None)
         action = request.form.get('action', 'save')
         email = (request.form.get('email') or '').strip()
         email_enabled = request.form.get('email_enabled') == 'on'
@@ -549,6 +572,7 @@ def account_notify():
 @login_required
 def account_notify_test():
     validate_csrf()
+    _stash_notify_form()
     action = request.form.get('action')
     if action == 'test_email':
         notification_type = 'email'
